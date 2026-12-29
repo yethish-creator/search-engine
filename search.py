@@ -3,13 +3,19 @@ import json
 import sys
 import time
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 from urllib.parse import urlparse
 
 from ddgs import DDGS
 
 
+# "auto" waits on slow/failing engines (~30s per run); these two answer in ~1-2s.
+BACKEND = "yahoo,bing"
+
+
 def search(query: str, max_results: int = 5) -> list[dict]:
-    return DDGS().text(query, max_results=max_results)
+    return DDGS().text(query, max_results=max_results, backend=BACKEND)
 
 
 def search_retry(query: str, max_results: int = 10, tries: int = 3) -> list[dict]:
@@ -21,7 +27,7 @@ def search_retry(query: str, max_results: int = 10, tries: int = 3) -> list[dict
             if i == tries - 1:
                 print(f"[skip] {query!r}: {e}", file=sys.stderr)
             else:
-                time.sleep(1.5)
+                time.sleep(0.5)
     return []
 
 
@@ -54,14 +60,32 @@ def clean_url(url: str) -> str:
 def find_company_domain(company: str) -> str | None:
     """Most common root domain among results whose hostname contains the company name."""
     name = "".join(c for c in company.lower() if c.isalnum())
-    results = search_retry(f"{company} official website", 10)
-    results += search_retry(f"{company} learning training documentation", 10)
+    results = search_retry(f"{company} official website", 5)
     counts = Counter(
         root_domain(host_of(r["href"]))
         for r in results
         if name in host_of(r["href"]).replace("-", "").replace(".", "")
     )
-    return counts.most_common(1)[0][0] if counts else None
+    if not counts:
+        return None
+    # Prefer "<company>.<tld>" (google.com) over e.g. about.google / search.google.
+    return max(counts, key=lambda d: (d.split(".")[0] == name, counts[d]))
+
+
+CACHE_FILE = Path(__file__).with_name(".domain_cache.json")
+
+
+def cached_domain(company: str) -> str | None:
+    """A company's domain never changes, so only look it up once."""
+    key = company.strip().lower()
+    cache = json.loads(CACHE_FILE.read_text()) if CACHE_FILE.exists() else {}
+    if key not in cache:
+        domain = find_company_domain(company)
+        if not domain:
+            return None
+        cache[key] = domain
+        CACHE_FILE.write_text(json.dumps(cache, indent=2))
+    return cache[key]
 
 
 # --- query building -----------------------------------------------------------------
@@ -97,13 +121,17 @@ def learning_score(url: str, title: str) -> int:
 
 
 def study_materials(company: str, topic: str, domain: str | None = None, limit: int = 20) -> dict:
-    domain = domain or find_company_domain(company)
+    domain = domain or cached_domain(company)
     if not domain:
         raise SystemExit(f"Could not detect {company}'s website; pass --domain.")
 
     hits: dict[str, dict] = {}
-    for q in build_queries(topic, domain):
-        for r in search_retry(q, 10):
+    queries = build_queries(topic, domain)
+    # Queries are independent network calls: run them all at once.
+    with ThreadPoolExecutor(max_workers=len(queries)) as pool:
+        batches = list(pool.map(lambda q: search_retry(q, 10, tries=1), queries))
+    for batch in batches:
+        for r in batch:
             url = clean_url(r["href"])
             if not belongs_to(url, domain) or any(w in url.lower() for w in NOISE_WORDS):
                 continue
@@ -147,3 +175,5 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
+    # print(find_company_domain("microsoft"))
+    # print(search_retry("microsoft official website & only respond with the official domain", 1))
