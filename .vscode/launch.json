@@ -1,0 +1,20 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "Study: prompt for company + topic",
+      "type": "debugpy",
+      "request": "launch",
+      "program": "${workspaceFolder}/search.py",
+      "args": ["study", "${input:company}", "${input:topic}"],
+      "console": "integratedTerminal",
+      "pythonArgs": ["-Xfrozen_modules=off"],
+      "justMyCode": false,
+      "env": { "PYTHONUTF8": "1" }
+    }
+  ],
+  "inputs": [
+    { "id": "company", "type": "promptString", "description": "Company", "default": "IBM" },
+    { "id": "topic", "type": "promptString", "description": "Topic", "default": "artificial intelligence" }
+  ]
+}
