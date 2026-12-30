@@ -178,7 +178,12 @@ It has two parts, `topic_terms()` and `is_relevant()`.
 For `"Asymptotic complexity analysis"`:
 
 1. Lowercase it and split it into words: `asymptotic`, `complexity`, `analysis`.
-2. Drop filler words such as "the", "of", "what" and "how". These are in `STOPWORDS`.
+2. Drop grammar words such as "the", "of", "what" and "how" (`STOPWORDS`), and
+   presentation words such as "techniques", "methods", "basics", "overview", "foundations"
+   (`FILLER_WORDS`). Otherwise `Array traversal techniques` would accept "Tree Traversal
+   Techniques" on `traversal` + `techniques` alone, and `Sliding window foundations` would
+   accept "Windows Presentation Foundation". If a topic is *only* filler words, they are kept.
+   Whitespace and newlines in the company or topic are collapsed before searching.
 3. Build one regex per word:
    - **Words of 4+ letters** match on their first 6 letters at a word start. `complexity`
      becomes `complex`, so it also matches "complex" and "complexities".
@@ -203,6 +208,13 @@ The filter runs after the domain and noise-word checks and **before** a result i
 ranked. An off-topic page therefore cannot gain rank by appearing in several of the six
 queries.
 
+For **trusted study sites** the snippet is ignored and only the title and URL are checked.
+Tutorial sites mention neighbouring topics in passing ("unlike arrays, trees offer multiple
+ways to traverse"), which would let a tree-traversal page pass for array traversal.
+
+The initials alias (`AI`, `ML`) is matched **uppercase only**, so a two-letter alias like
+`AT` (array traversal) doesn't match the word "at".
+
 If every result is dropped, the CLI prints:
 
 ```
@@ -223,6 +235,10 @@ Topic: `Asymptotic complexity analysis`
 
 - **Word matching only.** It does not understand meaning. A page about "Big-O notation" is
   dropped for "asymptotic complexity" because none of the words match.
+- **Same words, different meaning.** `Sliding window` also matches "Sliding Window Protocol"
+  (networking) and "Sliding Window Attention" (ML), and `HashMap` matches IBM product docs
+  such as "HashMap script operations". The words are right, the sense is not, and a word
+  filter cannot tell them apart.
 - **Prefix quirk.** Because `complexity` matches on `complex`, a page about "complex numbers"
   could pass on that word alone, if the other words also matched.
 - **Strict by design.** It prefers returning nothing to returning noise. A niche topic on a
@@ -233,7 +249,8 @@ Topic: `Asymptotic complexity analysis`
 
 | To change | Edit in `search.py` |
 |---|---|
-| Ignored filler words | `STOPWORDS` |
+| Ignored grammar words | `STOPWORDS` |
+| Ignored presentation words ("techniques", "basics"...) | `FILLER_WORDS` |
 | How many topic words must match | the `need = ...` line in `is_relevant()` |
 | How much of a long word is matched | `w[:6]` in `topic_terms()` |
 | Short-word cutoff (whole-word matching) | `len(w) <= 3` in `topic_terms()` |

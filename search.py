@@ -23,6 +23,8 @@ def search(query: str, max_results: int = 5) -> list[dict]:
     log.debug("query: %s", query)
     start = time.perf_counter()
     searchdata = DDGS().text(query, max_results=max_results, backend=BACKEND)
+    print("-"*40)
+    print(searchdata, "\n\n")
     secs = time.perf_counter() - start
     n = len(searchdata)
     log.info("%s results in %s  %s",
@@ -144,10 +146,27 @@ def build_queries(topic: str, domain: str) -> list[str]:
 STOPWORDS = {"a", "an", "and", "the", "of", "in", "on", "for", "to", "with", "is", "what", "how"}
 
 
+# Generic words that describe *how* a topic is presented, not what it is about. Counting
+# them lets "Tree Traversal Techniques" pass for "Array traversal techniques".
+FILLER_WORDS = {
+    "technique", "techniques", "method", "methods", "approach", "approaches", "concept",
+    "concepts", "basic", "basics", "introduction", "intro", "overview", "fundamentals",
+    "guide", "tutorial", "tutorials", "tips", "best", "practices", "explained", "learn",
+    # "Sliding window foundations" must not accept "Windows Presentation Foundation"
+    "foundation", "foundations", "essentials", "principles", "primer", "beginner", "beginners",
+}
+
+
+def core_words(topic: str, pattern: str = r"[a-z0-9+#]+") -> list[str]:
+    """Topic words minus stopwords and fillers (kept as-is if nothing else is left)."""
+    words = [w for w in re.findall(pattern, topic.lower()) if w not in STOPWORDS]
+    return [w for w in words if w not in FILLER_WORDS] or words
+
+
 def topic_terms(topic: str) -> list[re.Pattern]:
     """One pattern per meaningful topic word. Long words match by prefix, so
     'complexity' also matches 'complex', and short ones ('ai') match whole words only."""
-    words = [w for w in re.findall(r"[a-z0-9+#]+", topic.lower()) if w not in STOPWORDS]
+    words = core_words(topic)
     return [
         re.compile(r"(?<![a-z0-9])" + re.escape(w) + r"(?![a-z0-9])") if len(w) <= 3
         else re.compile(r"(?<![a-z0-9])" + re.escape(w[:6]))
@@ -156,12 +175,13 @@ def topic_terms(topic: str) -> list[re.Pattern]:
 
 
 def topic_alias(topic: str) -> re.Pattern | None:
-    """Initials of a multi-word topic as a whole-word pattern, so 'artificial
-    intelligence' also matches 'AI' and 'machine learning' matches 'ML'."""
-    words = [w for w in re.findall(r"[a-z0-9]+", topic.lower()) if w not in STOPWORDS]
+    """Initials of a multi-word topic as an UPPERCASE whole-word pattern, so 'artificial
+    intelligence' also matches 'AI' and 'machine learning' matches 'ML'. Case-sensitive on
+    purpose: two initials like 'AT' (array traversal) would otherwise match the word 'at'."""
+    words = core_words(topic, r"[a-z0-9]+")
     if len(words) < 2:
         return None
-    return re.compile(r"(?<![a-z0-9])" + "".join(w[0] for w in words) + r"(?![a-z0-9])")
+    return re.compile(r"(?<![A-Za-z0-9])" + "".join(w[0] for w in words).upper() + r"(?![A-Za-z0-9])")
 
 
 def is_relevant(terms: list[re.Pattern], *texts: str, alias: re.Pattern | None = None) -> bool:
@@ -170,9 +190,10 @@ def is_relevant(terms: list[re.Pattern], *texts: str, alias: re.Pattern | None =
     topic's initials (`alias`) counts as a full match."""
     if not terms:
         return True
-    text = " ".join(texts).lower().replace("-", " ").replace("_", " ").replace("/", " ")
-    if alias and alias.search(text):
+    raw = " ".join(texts)
+    if alias and alias.search(raw):
         return True
+    text = raw.lower().replace("-", " ").replace("_", " ").replace("/", " ")
     found = sum(1 for t in terms if t.search(text))
     need = len(terms) if len(terms) <= 2 else math.ceil(len(terms) * 0.6)
     return found >= need
@@ -200,9 +221,11 @@ def run_parallel(queries: list[str]) -> list[list[dict]]:
         return list(pool.map(lambda q: search_retry(q, 10, tries=2), queries))
 
 
-def collect(batches: list[list[dict]], domains: list[str], topic: str, label: str) -> list[dict]:
+def collect(batches: list[list[dict]], domains: list[str], topic: str, label: str,
+            use_snippet: bool = True) -> list[dict]:
     """Filter (domain, noise, relevance), dedupe and rank results. `domains` is in
-    priority order: on equal hits/score, a page from an earlier domain ranks first."""
+    priority order: on equal hits/score, a page from an earlier domain ranks first.
+    `use_snippet=False` judges relevance on title + URL only (see trusted_materials)."""
     terms, alias = topic_terms(topic), topic_alias(topic)
     hits: dict[str, dict] = {}
     dropped = Counter()
@@ -219,7 +242,8 @@ def collect(batches: list[list[dict]], domains: list[str], topic: str, label: st
                 log.debug("drop (noise): %s", url)
                 continue
             # Drop pages that aren't about the topic (home pages, culture pages, ...)
-            if not is_relevant(terms, r["title"], url, r.get("body", ""), alias=alias):
+            snippet = r.get("body", "") if use_snippet else ""
+            if not is_relevant(terms, r["title"], url, snippet, alias=alias):
                 dropped["not relevant"] += 1
                 log.debug("drop (not relevant): %s", url)
                 continue
@@ -239,14 +263,17 @@ def collect(batches: list[list[dict]], domains: list[str], topic: str, label: st
 
 
 def trusted_materials(topic: str, domains: list[str]) -> list[dict]:
-    """One query per trusted study site, all in parallel."""
+    """One query per trusted study site, all in parallel. Big tutorial sites mention other
+    topics in passing ("unlike arrays, trees..."), so relevance is judged on title + URL only."""
     queries = [f"site:{d} {topic}" for d in domains]
     log.info("searching %d trusted study sites", len(queries))
-    return collect(run_parallel(queries), domains, topic, "trusted")
+    return collect(run_parallel(queries), domains, topic, "trusted", use_snippet=False)
 
 
 def study_materials(company: str, topic: str, domain: str | None = None, limit: int = 20,
                     fallback: bool = True) -> dict:
+    # Collapse stray whitespace/newlines (e.g. from a pasted multi-line argument).
+    company, topic = " ".join(company.split()), " ".join(topic.split())
     domain = domain or cached_domain(company)
     if not domain:
         raise SystemExit(f"Could not detect {company}'s website; pass --domain.")
@@ -291,9 +318,9 @@ def main() -> None:
         if a.json:
             print(json.dumps(res, indent=2))
             return
-        print(f"# {a.topic} study material from {a.company} ({res['domain']})\n")
+        print(f"# {res['topic']} study material from {res['company']} ({res['domain']})\n")
         if not res["official"]:
-            print(f"No pages about '{a.topic}' found on {res['domain']}.")
+            print(f"No pages about '{res['topic']}' found on {res['domain']}.")
         for it in res["official"]:
             print(f"- {it['title']}\n  {it['url']}")
         if res["trusted"]:
