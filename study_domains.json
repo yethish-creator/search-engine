@@ -1,0 +1,14 @@
+{
+  "_comment": "Trusted study sites, searched only when the company's own site gives fewer than fallback_min links. Order is priority: earlier sites rank higher on ties.",
+  "fallback_min": 3,
+  "domains": [
+    "geeksforgeeks.org",
+    "programiz.com",
+    "w3schools.com",
+    "freecodecamp.org",
+    "cp-algorithms.com",
+    "tutorialspoint.com",
+    "developer.mozilla.org",
+    "en.wikipedia.org"
+  ]
+}

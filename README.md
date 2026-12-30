@@ -31,7 +31,7 @@ On macOS/Linux use `.venv/bin/python` instead of `.venv\Scripts\python`.
 ## Usage
 
 ```powershell
-.venv\Scripts\python search.py study <company> <topic> [--limit N] [--domain example.com] [--json]
+.venv\Scripts\python search.py study <company> <topic> [--limit N] [--domain example.com] [--json] [--no-fallback] [--log-level DEBUG]
 ```
 
 | Argument | Meaning |
@@ -40,7 +40,9 @@ On macOS/Linux use `.venv/bin/python` instead of `.venv\Scripts\python`.
 | `topic` | What to study, e.g. `"machine learning"`. |
 | `--limit N` | How many links to print (default 10). |
 | `--domain` | Skip auto-detection and search this site, e.g. `--domain cisco.com`. |
-| `--json` | Print JSON (`company`, `domain`, `topic`, `official[]`) instead of text. |
+| `--json` | Print JSON (`company`, `domain`, `topic`, `official[]`, `trusted[]`) instead of text. |
+| `--no-fallback` | Only search the company site; never use the trusted study sites. |
+| `--log-level` | `DEBUG`, `INFO` (default), `WARNING` or `ERROR`. Also settable with `SEARCH_LOG_LEVEL`. |
 
 Any other arguments run a plain web search and print the raw ddgs results as JSON:
 
@@ -48,9 +50,13 @@ Any other arguments run a plain web search and print the raw ddgs results as JSO
 .venv\Scripts\python search.py python ddgs library
 ```
 
-The tool only returns links from the company's own domain. It does **not** return
-interview questions; companies don't publish them, and third-party interview sites were
-deliberately left out.
+Links come from the company's own domain first. When fewer than `fallback_min` (default 3)
+official links survive filtering, the tool also searches the **trusted study sites** listed in
+[study_domains.json](study_domains.json) (GeeksforGeeks, Programiz, W3Schools, freeCodeCamp,
+cp-algorithms, Tutorialspoint, MDN, Wikipedia) and prints them under a separate
+`## From trusted study sites` heading, tagged with the site. Edit that file to add or remove
+sites or change the threshold; list order is the tie-break priority. It does **not** return
+interview questions.
 
 ## How it works
 
@@ -69,10 +75,20 @@ deliberately left out.
    that another surfaces.
 4. **Filter.** Results are dropped if they are outside the domain or match
    `NOISE_WORDS`: terms, privacy, careers, pricing, store listings, PDFs, `.ppt`, `.zip`
-   and Redbooks.
+   and Redbooks. Then a **relevance check** (`is_relevant`) looks at the result's title, URL
+   and snippet and keeps it only if it mentions the topic: every word for topics of 1-2
+   words, at least 60% of the words for longer ones. Words of 4+ letters match by their first
+   6 letters (`complexity` also matches `complex`), and words of 3 or fewer letters (`AI`,
+   `C++`) must match whole. The check runs before ranking, so an off-topic page such as a
+   home page cannot gain rank by appearing in several queries. If nothing passes, the tool
+   prints `No pages about '<topic>' found on <domain>.` instead of unrelated links.
 5. **Rank.** Pages are ordered by how many of the six queries returned them. A page found by
    several phrasings is probably a real study page. Ties are broken by learning keywords
    (`learn`, `tutorial`, `course`, `training`, `guide`, ...) in the URL or title.
+6. **Fallback.** If fewer than `fallback_min` official links are left, run one
+   `site:<trusted site> {topic}` query per site in `study_domains.json`, in parallel (about
+   2-3s more). Results pass the same noise and relevance filters, skip URLs already listed,
+   and fill the remaining `--limit` slots.
 
 Nothing in the code is specific to one company. To improve results, edit
 `LEARNING_INTENTS`, `LEARNING_WORDS` or `NOISE_WORDS` in `search.py`.
@@ -91,10 +107,11 @@ changes below.
 - **Parallel queries.** The six queries run in a thread pool, so total time is the slowest
   query rather than the sum.
 - **Domain cache.** Only the first lookup for a company costs the extra search.
-- **Retries.** The study queries use `tries=1` for speed. That is fastest, but ddgs
-  intermittently returns "No results found", so a query can fail on a given run. The other
-  queries usually cover it, though in testing a run occasionally dropped to 7 links.
-  Setting `tries=2` in `study_materials()` kept every test run at 10 links, at about 2-4s.
+- **Retries.** The study queries use `tries=2`. ddgs intermittently returns "No results
+  found", so a query can fail on a given run. One retry kept every test run at 10 links, at
+  about 2-4s. With `tries=1` a run occasionally dropped to 7 links.
+- **Initials alias.** A topic's initials count as a match (`AI` for `artificial
+  intelligence`). See [link filtering.md](link%20filtering.md).
 
 ## Troubleshooting
 
@@ -103,6 +120,8 @@ changes below.
 | `Could not detect <company>'s website; pass --domain.` | Detection found no domain containing the company name, or the lookup failed. Re-run, or pass `--domain`. |
 | `[skip] '<query>': No results found.` on stderr | ddgs failed that query. Harmless if you still get your links. Raise `tries` if it happens often. |
 | Wrong domain detected | Run with `--domain`, then delete the company's entry in `.domain_cache.json`. |
+| `No pages about '<topic>' found on <domain>.` | The company's site has no page about that topic. This is expected for niche topics on non-educational sites (for example, a trading firm's site and "asymptotic complexity"). Try a broader topic. |
+| A `print` of search results or `Searching for:` lines appears in the output | Debug prints in `search()`. Remove them before relying on `--json` or piped output. |
 | Fewer than 10 links | Several queries failed, or the topic has little content on that site. Re-run or raise `tries`. |
 | Everything slow or failing | Engines may be rate-limiting you. Try `BACKEND = "auto"` and re-time it. |
 | Garbled characters on Windows | The script sets stdout to UTF-8. When piping, also set `PYTHONUTF8=1`. |
@@ -126,8 +145,96 @@ and enter a company and topic. The bottom-right interpreter should show `.venv`.
 | File | Purpose |
 |---|---|
 | `search.py` | The whole tool: search helpers, domain detection, ranking and CLI. |
+| `study_domains.json` | Trusted study sites used as fallback, and the `fallback_min` threshold. |
+| `logger.py` | Shared coloured logger (stderr). Levels via `--log-level` or `SEARCH_LOG_LEVEL`. `NO_COLOR=1` turns colour off. |
 | `requirements.txt` | Runtime dependency (`ddgs==9.16.1`). |
 | `requirements-dev.txt` | Runtime plus `debugpy`. |
 | `.domain_cache.json` | Auto-created cache of company to domain. Git-ignored. |
 | `.vscode/` | Interpreter setting, debug config and extension recommendations. |
 | `.gitignore` | Ignores `.venv/`, `.env`, `__pycache__/` and `.domain_cache.json`. |
+
+# Link filtering
+
+How `search.py` decides which search results to keep. Every result goes through three
+checks before it is counted or ranked. The code is in `study_materials()` in
+[search.py](search.py).
+
+| # | Check | Drops |
+|---|---|---|
+| 1 | Domain | Links outside the company's official domain |
+| 2 | Noise words | Terms, privacy, careers, pricing, store listings, PDFs, `.ppt`, `.zip`, Redbooks |
+| 3 | Topic relevance | Pages that are not about the topic (home pages, culture pages, ...) |
+
+This document covers check 3, the relevance filter. Checks 1 and 2 are simple URL tests:
+`belongs_to()` and the `NOISE_WORDS` list.
+
+## Relevance filter
+
+For each search result, it checks whether the topic's words appear in the result's text.
+It has two parts, `topic_terms()` and `is_relevant()`.
+
+### 1. `topic_terms(topic)` turns the topic into word patterns
+
+For `"Asymptotic complexity analysis"`:
+
+1. Lowercase it and split it into words: `asymptotic`, `complexity`, `analysis`.
+2. Drop filler words such as "the", "of", "what" and "how". These are in `STOPWORDS`.
+3. Build one regex per word:
+   - **Words of 4+ letters** match on their first 6 letters at a word start. `complexity`
+     becomes `complex`, so it also matches "complex" and "complexities".
+   - **Words of 3 or fewer letters** (`AI`, `C++`) must match as a whole word. This stops
+     `AI` from matching "said" or "main".
+
+### 2. `is_relevant(terms, title, url, snippet)` counts how many terms appear
+
+1. It joins the result's title, URL and snippet into one lowercase string. It turns `-`,
+   `_` and `/` into spaces, so `machine-learning` in a URL still matches "machine learning".
+2. It counts how many of the topic's terms appear in that string.
+3. It compares the count to a threshold:
+
+| Topic length | Words that must match |
+|---|---|
+| 1-2 words | All of them |
+| 3+ words | At least 60%, rounded up (for `asymptotic complexity analysis`, 2 of 3) |
+
+### Where it runs
+
+The filter runs after the domain and noise-word checks and **before** a result is counted or
+ranked. An off-topic page therefore cannot gain rank by appearing in several of the six
+queries.
+
+If every result is dropped, the CLI prints:
+
+```
+No pages about '<topic>' found on <domain>.
+```
+
+### Example
+
+Topic: `Asymptotic complexity analysis`
+
+| Result | Terms matched | Needed | Outcome |
+|---|---|---|---|
+| "Life at Akuna - Akuna Capital" | 0 of 3 | 2 | dropped |
+| "Home \| Akuna Capital" | 0 of 3 | 2 | dropped |
+| "Time complexity and asymptotic analysis" | 3 of 3 | 2 | kept |
+
+## Limits
+
+- **Word matching only.** It does not understand meaning. A page about "Big-O notation" is
+  dropped for "asymptotic complexity" because none of the words match.
+- **Prefix quirk.** Because `complexity` matches on `complex`, a page about "complex numbers"
+  could pass on that word alone, if the other words also matched.
+- **Strict by design.** It prefers returning nothing to returning noise. A niche topic on a
+  non-educational site (for example, a trading firm's site) often has no matching pages, so
+  "nothing found" is usually correct.
+
+## Tuning
+
+| To change | Edit in `search.py` |
+|---|---|
+| Ignored filler words | `STOPWORDS` |
+| How many topic words must match | the `need = ...` line in `is_relevant()` |
+| How much of a long word is matched | `w[:6]` in `topic_terms()` |
+| Short-word cutoff (whole-word matching) | `len(w) <= 3` in `topic_terms()` |
+| Pages dropped as noise | `NOISE_WORDS` |
