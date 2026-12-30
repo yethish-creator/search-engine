@@ -88,6 +88,16 @@ def is_relevant(terms: list[re.Pattern], *texts: str, alias: re.Pattern | None =
     return found >= need
 
 
+def in_headline(terms: list[re.Pattern], title: str, url: str,
+                alias: re.Pattern | None = None) -> bool:
+    """True if the title or URL itself mentions the topic (any term, or its initials).
+    Snippets of long pages mention topics in passing, so a snippet alone isn't enough."""
+    if alias and alias.search(f"{title} {url}"):
+        return True
+    text = f"{title} {url}".lower().replace("-", " ").replace("_", " ").replace("/", " ")
+    return any(t.search(text) for t in terms)
+
+
 def learning_score(url: str, title: str) -> int:
     text = (url + " " + title).lower()
     return sum(w in text for w in LEARNING_WORDS)

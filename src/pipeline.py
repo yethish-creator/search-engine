@@ -7,8 +7,8 @@ from concurrent.futures import ThreadPoolExecutor
 from .domains import ROOT, belongs_to, cached_domain, clean_url
 from .search_client import search_retry
 from .logging_utils import heat, log, rgb
-from .relevance import (NOISE_WORDS, build_queries, is_relevant, learning_score,
-                        topic_alias, topic_terms)
+from .relevance import (NOISE_WORDS, build_queries, in_headline, is_relevant,
+                        learning_score, topic_alias, topic_terms)
 
 STUDY_DOMAINS_FILE = ROOT / "config" / "study_domains.json"
 
@@ -49,7 +49,8 @@ def collect(batches: list[list[dict]], domains: list[str], topic: str, label: st
                 continue
             # Drop pages that aren't about the topic (home pages, culture pages, ...)
             snippet = r.get("body", "") if use_snippet else ""
-            if not is_relevant(terms, r["title"], url, snippet, alias=alias):
+            if not (in_headline(terms, r["title"], url, alias)
+                    and is_relevant(terms, r["title"], url, snippet, alias=alias)):
                 dropped["not relevant"] += 1
                 log.debug("drop (not relevant): %s", url)
                 continue

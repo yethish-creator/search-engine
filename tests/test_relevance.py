@@ -1,6 +1,6 @@
 import unittest
 
-from src.relevance import is_relevant, topic_alias, topic_terms
+from src.relevance import in_headline, is_relevant, topic_alias, topic_terms
 
 # (topic, title, url, snippet, expected)
 CASES = [
@@ -31,6 +31,18 @@ class RelevanceTest(unittest.TestCase):
             with self.subTest(topic=topic, title=title):
                 got = is_relevant(topic_terms(topic), title, url, body, alias=topic_alias(topic))
                 self.assertEqual(got, want)
+
+
+class HeadlineTest(unittest.TestCase):
+    def test_snippet_only_mention_is_not_enough(self):
+        topic = "Sliding window foundations"
+        terms, alias = topic_terms(topic), topic_alias(topic)
+        self.assertFalse(in_headline(terms, "From transactions to action: The IBM Confluent Premium",
+                                     "https://community.ibm.com/blogs/a/b", alias))
+        self.assertTrue(in_headline(terms, "Tumbling and sliding windows - IBM",
+                                    "https://www.ibm.com/docs/streams", alias))
+        self.assertTrue(in_headline(topic_terms("artificial intelligence"), "The 2026 IBM Guide to AI",
+                                    "https://x.com/g", topic_alias("artificial intelligence")))
 
 
 if __name__ == "__main__":
