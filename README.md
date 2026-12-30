@@ -5,7 +5,7 @@ learning paths, explainers) for a topic on any company's website, using the
 [`ddgs`](https://github.com/deedy5/ddgs) metasearch library. No API key is needed.
 
 ```
-$ python search.py study IBM "artificial intelligence"
+$ python main.py study IBM "artificial intelligence"
 
 # artificial intelligence study material from IBM (ibm.com)
 
@@ -31,7 +31,7 @@ On macOS/Linux use `.venv/bin/python` instead of `.venv\Scripts\python`.
 ## Usage
 
 ```powershell
-.venv\Scripts\python search.py study <company> <topic> [--limit N] [--domain example.com] [--json] [--no-fallback] [--log-level DEBUG]
+.venv\Scripts\python main.py study <company> <topic> [--limit N] [--domain example.com] [--json] [--no-fallback] [--log-level DEBUG]
 ```
 
 | Argument | Meaning |
@@ -47,12 +47,12 @@ On macOS/Linux use `.venv/bin/python` instead of `.venv\Scripts\python`.
 Any other arguments run a plain web search and print the raw ddgs results as JSON:
 
 ```powershell
-.venv\Scripts\python search.py python ddgs library
+.venv\Scripts\python main.py python ddgs library
 ```
 
 Links come from the company's own domain first. When fewer than `fallback_min` (default 3)
 official links survive filtering, the tool also searches the **trusted study sites** listed in
-[study_domains.json](study_domains.json) (GeeksforGeeks, Programiz, W3Schools, freeCodeCamp,
+[config/study_domains.json](config/study_domains.json) (GeeksforGeeks, Programiz, W3Schools, freeCodeCamp,
 cp-algorithms, Tutorialspoint, MDN, Wikipedia) and prints them under a separate
 `## From trusted study sites` heading, tagged with the site. Edit that file to add or remove
 sites or change the threshold; list order is the tie-break priority. It does **not** return
@@ -60,14 +60,14 @@ interview questions.
 
 ## How it works
 
-`study_materials()` in [search.py](search.py) runs these steps:
+`study_materials()` in [src/pipeline.py](src/pipeline.py) runs these steps:
 
 1. **Find the official domain** (`find_company_domain`). It searches `"<company> official
    website"` for 5 results and keeps results whose hostname contains the company name. It
    reduces them to root domains and picks the most common one. A `<company>.<tld>` domain
    wins ties, so Google resolves to `google.com` rather than `about.google`.
-2. **Cache the domain** (`cached_domain`). The result is saved in `.domain_cache.json`, so
-   each company is looked up once. Delete that file to force a fresh lookup, for example
+2. **Cache the domain** (`cached_domain`). The result is saved in `data/domain_cache.json`, so
+   each company is looked up once. Delete that file (or one entry) to force a fresh lookup, for example
    after a wrong detection.
 3. **Run six queries in parallel**, each restricted with `site:<domain>`:
    `{topic}`, `{topic} tutorial`, `{topic} course`, `{topic} learning path`,
@@ -91,14 +91,15 @@ interview questions.
    and fill the remaining `--limit` slots.
 
 Nothing in the code is specific to one company. To improve results, edit
-`LEARNING_INTENTS`, `LEARNING_WORDS` or `NOISE_WORDS` in `search.py`.
+`LEARNING_INTENTS`, `LEARNING_WORDS` or `NOISE_WORDS` in
+[src/relevance.py](src/relevance.py).
 
 ## Speed
 
 A full run takes about **2-4 seconds**. The same pipeline took about 30 seconds before the
 changes below.
 
-- **Search backend (`BACKEND = "yahoo,bing"`).** ddgs defaults to `backend="auto"`, which
+- **Search backend (`BACKEND = "yahoo,bing"` in `src/search_client.py`).** ddgs defaults to `backend="auto"`, which
   queries many engines and waits on the slow or failing ones. Measured on one query:
   `auto` about 11s, `yahoo` about 1.8s, `bing` about 9s, `google` about 11s. Brave, Mojeek,
   DuckDuckGo and Startpage failed from this machine. For a full run, `auto` took about
@@ -111,7 +112,7 @@ changes below.
   found", so a query can fail on a given run. One retry kept every test run at 10 links, at
   about 2-4s. With `tries=1` a run occasionally dropped to 7 links.
 - **Initials alias.** A topic's initials count as a match (`AI` for `artificial
-  intelligence`). See [link filtering.md](link%20filtering.md).
+  intelligence`). See [Link filtering](#link-filtering) below.
 
 ## Troubleshooting
 
@@ -119,9 +120,8 @@ changes below.
 |---|---|
 | `Could not detect <company>'s website; pass --domain.` | Detection found no domain containing the company name, or the lookup failed. Re-run, or pass `--domain`. |
 | `[skip] '<query>': No results found.` on stderr | ddgs failed that query. Harmless if you still get your links. Raise `tries` if it happens often. |
-| Wrong domain detected | Run with `--domain`, then delete the company's entry in `.domain_cache.json`. |
+| Wrong domain detected | Run with `--domain`, then delete the company's entry in `data/domain_cache.json`. |
 | `No pages about '<topic>' found on <domain>.` | The company's site has no page about that topic. This is expected for niche topics on non-educational sites (for example, a trading firm's site and "asymptotic complexity"). Try a broader topic. |
-| A `print` of search results or `Searching for:` lines appears in the output | Debug prints in `search()`. Remove them before relying on `--json` or piped output. |
 | Fewer than 10 links | Several queries failed, or the topic has little content on that site. Re-run or raise `tries`. |
 | Everything slow or failing | Engines may be rate-limiting you. Try `BACKEND = "auto"` and re-time it. |
 | Garbled characters on Windows | The script sets stdout to UTF-8. When piping, also set `PYTHONUTF8=1`. |
@@ -133,31 +133,44 @@ The `.vscode/` folder is set up for debugging:
 
 - `settings.json` points VS Code at `.venv\Scripts\python.exe`.
 - `launch.json` has one config, **"Study: prompt for company + topic"**. It asks for a
-  company and topic, then runs `search.py study`. It passes `-Xfrozen_modules=off` so
+  company and topic, then runs `main.py study`. It passes `-Xfrozen_modules=off` so
   breakpoints are reliable on Python 3.11+.
 - `extensions.json` recommends the Python and debugpy extensions.
 
-To debug: install the recommended extensions, set a breakpoint in `search.py`, press **F5**,
+To debug: install the recommended extensions, set a breakpoint in any file under `src/`, press **F5**,
 and enter a company and topic. The bottom-right interpreter should show `.venv`.
 
 ## Files
 
-| File | Purpose |
-|---|---|
-| `search.py` | The whole tool: search helpers, domain detection, ranking and CLI. |
-| `study_domains.json` | Trusted study sites used as fallback, and the `fallback_min` threshold. |
-| `logger.py` | Shared coloured logger (stderr). Levels via `--log-level` or `SEARCH_LOG_LEVEL`. `NO_COLOR=1` turns colour off. |
-| `requirements.txt` | Runtime dependency (`ddgs==9.16.1`). |
-| `requirements-dev.txt` | Runtime plus `debugpy`. |
-| `.domain_cache.json` | Auto-created cache of company to domain. Git-ignored. |
-| `.vscode/` | Interpreter setting, debug config and extension recommendations. |
-| `.gitignore` | Ignores `.venv/`, `.env`, `__pycache__/` and `.domain_cache.json`. |
+```
+main.py              the command line (argument parsing and printing)
+src/                 the package
+  pipeline.py        the pipeline: parallel queries, filtering, ranking, fallback
+  relevance.py       word lists, topic patterns and the relevance check (no network)
+  domains.py         URL helpers, company-domain detection and its cache
+  search_client.py   ddgs wrapper: `search`, `search_retry`, `BACKEND`
+  logging_utils.py   coloured stderr logger (`--log-level` / `SEARCH_LOG_LEVEL`, `NO_COLOR=1`)
+config/
+  study_domains.json trusted study sites for the fallback, and `fallback_min`
+data/
+  domain_cache.json  auto-created company -> domain cache (git-ignored)
+tests/               unit tests: `python -m unittest discover -s tests -t .`
+.vscode/             interpreter setting, debug config, extension recommendations
+requirements.txt     runtime dependency (ddgs)
+requirements-dev.txt runtime plus debugpy
+```
+
+Run the tests with:
+
+```powershell
+.venv\Scripts\python -m unittest discover -s tests -t .
+```
 
 # Link filtering
 
-How `search.py` decides which search results to keep. Every result goes through three
-checks before it is counted or ranked. The code is in `study_materials()` in
-[search.py](search.py).
+How the tool decides which search results to keep. Every result goes through three
+checks before it is counted or ranked. The code is in `collect()` in
+[src/pipeline.py](src/pipeline.py).
 
 | # | Check | Drops |
 |---|---|---|
@@ -247,7 +260,7 @@ Topic: `Asymptotic complexity analysis`
 
 ## Tuning
 
-| To change | Edit in `search.py` |
+| To change | Edit in `src/relevance.py` |
 |---|---|
 | Ignored grammar words | `STOPWORDS` |
 | Ignored presentation words ("techniques", "basics"...) | `FILLER_WORDS` |

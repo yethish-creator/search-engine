@@ -1,0 +1,102 @@
+"""The study-material pipeline: official-site search, filtering, ranking, fallback."""
+
+import json
+from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
+
+from .domains import ROOT, belongs_to, cached_domain, clean_url
+from .search_client import search_retry
+from .logging_utils import heat, log, rgb
+from .relevance import (NOISE_WORDS, build_queries, is_relevant, learning_score,
+                        topic_alias, topic_terms)
+
+STUDY_DOMAINS_FILE = ROOT / "config" / "study_domains.json"
+
+
+def load_study_domains() -> tuple[list[str], int]:
+    """Trusted study sites and the official-link count below which they're used."""
+    if not STUDY_DOMAINS_FILE.exists():
+        return [], 0
+    cfg = json.loads(STUDY_DOMAINS_FILE.read_text(encoding="utf-8"))
+    return [d.lower() for d in cfg.get("domains", [])], int(cfg.get("fallback_min", 3))
+
+
+def run_parallel(queries: list[str]) -> list[list[dict]]:
+    """Queries are independent network calls: run them all at once."""
+    with ThreadPoolExecutor(max_workers=len(queries)) as pool:
+        return list(pool.map(lambda q: search_retry(q, 10, tries=2), queries))
+
+
+def collect(batches: list[list[dict]], domains: list[str], topic: str, label: str,
+            use_snippet: bool = True) -> list[dict]:
+    """Filter (domain, noise, relevance), dedupe and rank results. `domains` is in
+    priority order: on equal hits/score, a page from an earlier domain ranks first.
+    `use_snippet=False` judges relevance on title + URL only (see trusted_materials)."""
+    terms, alias = topic_terms(topic), topic_alias(topic)
+    hits: dict[str, dict] = {}
+    dropped = Counter()
+    for batch in batches:
+        for r in batch:
+            url = clean_url(r["href"])
+            site = next((d for d in domains if belongs_to(url, d)), None)
+            if site is None:
+                dropped["off-domain"] += 1
+                log.debug("drop (off-domain): %s", url)
+                continue
+            if any(w in url.lower() for w in NOISE_WORDS):
+                dropped["noise"] += 1
+                log.debug("drop (noise): %s", url)
+                continue
+            # Drop pages that aren't about the topic (home pages, culture pages, ...)
+            snippet = r.get("body", "") if use_snippet else ""
+            if not is_relevant(terms, r["title"], url, snippet, alias=alias):
+                dropped["not relevant"] += 1
+                log.debug("drop (not relevant): %s", url)
+                continue
+            item = hits.setdefault(url, {"title": r["title"], "url": url, "site": site, "hits": 0})
+            item["hits"] += 1  # found by several phrasings -> more relevant
+
+    ranked = sorted(
+        hits.values(),
+        key=lambda it: (-it["hits"], -learning_score(it["url"], it["title"]),
+                        domains.index(it["site"])),
+    )
+    total = sum(len(b) for b in batches)
+    summary = ", ".join(f"{n} {why}" for why, n in dropped.items()) or "none"
+    log.info("%s: %d raw results -> %s unique kept; dropped: %s", label, total,
+             heat(str(len(ranked)), len(ranked), 10, 0), summary)
+    return ranked
+
+
+def trusted_materials(topic: str, domains: list[str]) -> list[dict]:
+    """One query per trusted study site, all in parallel. Big tutorial sites mention other
+    topics in passing ("unlike arrays, trees..."), so relevance is judged on title + URL only."""
+    queries = [f"site:{d} {topic}" for d in domains]
+    log.info("searching %d trusted study sites", len(queries))
+    return collect(run_parallel(queries), domains, topic, "trusted", use_snippet=False)
+
+
+def study_materials(company: str, topic: str, domain: str | None = None, limit: int = 20,
+                    fallback: bool = True) -> dict:
+    # Collapse stray whitespace/newlines (e.g. from a pasted multi-line argument).
+    company, topic = " ".join(company.split()), " ".join(topic.split())
+    domain = domain or cached_domain(company)
+    if not domain:
+        raise SystemExit(f"Could not detect {company}'s website; pass --domain.")
+
+    queries = build_queries(topic, domain)
+    log.info("running %d queries in parallel on %s", len(queries), rgb(domain, (80, 220, 100)))
+    official = collect(run_parallel(queries), [domain], topic, "official")[:limit]
+
+    # Company site came up short: fill the remaining slots from trusted study sites.
+    trusted: list[dict] = []
+    trusted_domains, fallback_min = load_study_domains()
+    if fallback and trusted_domains and len(official) < fallback_min:
+        log.warning("only %d official links (< %d), falling back to trusted study sites",
+                    len(official), fallback_min)
+        seen = {it["url"] for it in official}
+        trusted = [it for it in trusted_materials(topic, trusted_domains)
+                   if it["url"] not in seen][:limit - len(official)]
+
+    return {"company": company, "domain": domain, "topic": topic,
+            "official": official, "trusted": trusted}
