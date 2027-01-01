@@ -189,6 +189,7 @@ tests/                       unit tests (filters, URL helpers, API)
 .vscode/                     interpreter setting, debug configs, extension recommendations
 requirements.txt             runtime: ddgs, fastapi, uvicorn
 requirements-dev.txt         runtime plus debugpy and httpx (for API tests)
+docs/FUTURE_ENHANCEMENTS.md  ideas noted for later, not scheduled
 ```
 
 Run the tests with:
