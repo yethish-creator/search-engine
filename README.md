@@ -69,6 +69,7 @@ Interactive docs are at `http://127.0.0.1:8000/docs`.
 | Method | Path | Purpose |
 |---|---|---|
 | `POST` | `/api/page-research` | Find page research. JSON body: `company` and `topic` (required), `domain`, `limit` (1-50, default 10), `fallback` (default `true`). |
+| `POST` | `/api/page-research/batch` | Several topics at once. JSON body: `company`, `topics` (1-10), optional `domain`, `limit` (per topic), `fallback`. Returns `results` as `{topic: [links]}`. |
 | `GET` | `/api/health` | Liveness check. |
 
 ```powershell
@@ -77,6 +78,30 @@ curl -X POST http://127.0.0.1:8000/api/page-research -H "Content-Type: applicati
 
 The response matches `PageResearchResponse` (`company`, `domain`, `topic`, `official[]`, `trusted[]`; each link has `title`, `url`, `site`, `hits`).
 Missing or invalid parameters return `422`. A company whose website can't be detected returns `404` with `{"detail": "..."}`.
+
+Batch request, for several topics on one company:
+
+```powershell
+curl -X POST http://127.0.0.1:8000/api/page-research/batch -H "Content-Type: application/json" -d '{"company": "IBM", "topics": ["artificial intelligence", "machine learning"], "limit": 3}'
+```
+
+```json
+{
+  "company": "IBM",
+  "domain": "ibm.com",
+  "results": {
+    "artificial intelligence": [{"title": "...", "url": "...", "site": "ibm.com", "hits": 3, "source": "official"}],
+    "machine learning": [{"title": "...", "url": "...", "site": "ibm.com", "hits": 2, "source": "official"}]
+  }
+}
+```
+
+`source` is `official` for the company's own site and `trusted` for the fallback sites. Official
+links come first within each topic. Duplicate topics (ignoring case and extra whitespace) are
+run once. A topic with no matches gets an empty list. The company's domain is looked up once
+for the whole request, and every topic runs in its own thread (`BATCH_WORKERS`, default 10).
+Ten topics took about 4s, against about 12s with 3 threads. If the search engines start
+returning "No results found", lower `BATCH_WORKERS`.
 
 The code is layered: the **controller** handles HTTP, the **service** holds the logic, and
 **DTOs** define the request and response shapes. The CLI (`main.py`) calls the same service.

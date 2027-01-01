@@ -2,7 +2,8 @@
 
 from fastapi import APIRouter, HTTPException
 
-from src.dto import ErrorResponse, PageResearchRequest, PageResearchResponse
+from src.dto import (BatchPageResearchRequest, BatchPageResearchResponse, ErrorResponse,
+                     PageResearchRequest, PageResearchResponse)
 from src.exceptions import DomainNotFoundError
 from src.services import page_research_service
 
@@ -18,6 +19,19 @@ router = APIRouter(prefix="/api", tags=["page-research"])
 def post_page_research(body: PageResearchRequest) -> PageResearchResponse:
     try:
         return page_research_service.page_research(body)
+    except DomainNotFoundError as e:
+        raise HTTPException(status_code=404, detail=str(e)) from e
+
+
+@router.post(
+    "/page-research/batch",
+    response_model=BatchPageResearchResponse,
+    responses={404: {"model": ErrorResponse, "description": "Company website not found"}},
+    summary="Find official pages for several topics at once",
+)
+def post_page_research_batch(body: BatchPageResearchRequest) -> BatchPageResearchResponse:
+    try:
+        return page_research_service.page_research_batch(body)
     except DomainNotFoundError as e:
         raise HTTPException(status_code=404, detail=str(e)) from e
 
