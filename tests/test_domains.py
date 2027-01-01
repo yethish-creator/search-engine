@@ -1,6 +1,6 @@
 import unittest
 
-from src.domains import belongs_to, clean_url, host_of, root_domain
+from src.services.domain_service import belongs_to, clean_url, host_of, root_domain
 
 
 class DomainHelpersTest(unittest.TestCase):

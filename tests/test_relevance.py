@@ -1,6 +1,6 @@
 import unittest
 
-from src.relevance import in_headline, is_relevant, topic_alias, topic_terms
+from src.services.relevance_service import in_headline, is_relevant, topic_alias, topic_terms
 
 # (topic, title, url, snippet, expected)
 CASES = [

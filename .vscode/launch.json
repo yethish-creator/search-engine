@@ -2,20 +2,58 @@
   "version": "0.2.0",
   "configurations": [
     {
-      "name": "Study: prompt for company + topic",
+      "name": "Page research: prompt for company + topic",
       "type": "debugpy",
       "request": "launch",
       "program": "${workspaceFolder}/main.py",
       "cwd": "${workspaceFolder}",
-      "args": ["study", "${input:company}", "${input:topic}"],
+      "args": [
+        "page-research",
+        "${input:company}",
+        "${input:topic}"
+      ],
       "console": "integratedTerminal",
-      "pythonArgs": ["-Xfrozen_modules=off"],
+      "pythonArgs": [
+        "-Xfrozen_modules=off"
+      ],
       "justMyCode": false,
-      "env": { "PYTHONUTF8": "1" }
+      "env": {
+        "PYTHONUTF8": "1"
+      }
+    },
+    {
+      "name": "API: uvicorn (reload)",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "uvicorn",
+      "args": [
+        "src.app:app",
+        "--port",
+        "8000",
+        "--reload"
+      ],
+      "console": "integratedTerminal",
+      "pythonArgs": [
+        "-Xfrozen_modules=off"
+      ],
+      "justMyCode": false,
+      "env": {
+        "PYTHONUTF8": "1"
+      }
     }
   ],
   "inputs": [
-    { "id": "company", "type": "promptString", "description": "Company", "default": "IBM" },
-    { "id": "topic", "type": "promptString", "description": "Topic", "default": "artificial intelligence" }
+    {
+      "id": "company",
+      "type": "promptString",
+      "description": "Company",
+      "default": "IBM"
+    },
+    {
+      "id": "topic",
+      "type": "promptString",
+      "description": "Topic",
+      "default": "artificial intelligence"
+    }
   ]
 }

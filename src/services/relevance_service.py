@@ -1,4 +1,4 @@
-"""Decides which results are study material about the topic: word lists, topic
+"""Decides which results are learning material about the topic: word lists, topic
 patterns and the relevance check. Pure functions, no network."""
 
 import math
@@ -14,7 +14,7 @@ LEARNING_INTENTS = [
     "what is {topic}",
 ]
 
-# Words that tend to appear in URLs/titles of study material, on any site.
+# Words that tend to appear in URLs/titles of learning material, on any site.
 LEARNING_WORDS = (
     "learn", "tutorial", "course", "training", "guide", "docs", "documentation",
     "academy", "certification", "what-is", "what is", "introduction", "getting-started",
@@ -22,7 +22,7 @@ LEARNING_WORDS = (
     "/topics/", "/think/", "/articles/",
 )
 
-# Pages that are almost never study material.
+# Pages that are almost never learning material.
 NOISE_WORDS = ("terms", "privacy", "legal", "careers", "/jobs", "cookie", "login", "signin", "pricing",
                "licensing", "/dp/", "/gp/product",
                ".pdf", ".ppt", ".zip", "/redbooks", "redbooks.",

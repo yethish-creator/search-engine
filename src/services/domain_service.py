@@ -2,14 +2,11 @@
 
 import json
 from collections import Counter
-from pathlib import Path
 from urllib.parse import urlparse
 
-from .search_client import search_retry
-from .logging_utils import log, rgb
-
-ROOT = Path(__file__).resolve().parent.parent
-CACHE_FILE = ROOT / "data" / "domain_cache.json"
+from src.config import CACHE_FILE
+from src.services.search_service import search_retry
+from src.utils.logging_utils import log, rgb
 
 
 def host_of(url: str) -> str:

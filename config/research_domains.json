@@ -1,5 +1,5 @@
 {
-  "_comment": "Trusted study sites, searched only when the company's own site gives fewer than fallback_min links. Order is priority: earlier sites rank higher on ties.",
+  "_comment": "Trusted research sites, searched only when the company's own site gives fewer than fallback_min links. Order is priority: earlier sites rank higher on ties.",
   "fallback_min": 3,
   "domains": [
     "geeksforgeeks.org",

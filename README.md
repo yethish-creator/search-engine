@@ -1,13 +1,13 @@
 # search-engine
 
-A small command-line tool that finds **official study material** (tutorials, courses,
+A small command-line tool that finds **official page research** (tutorials, courses,
 learning paths, explainers) for a topic on any company's website, using the
 [`ddgs`](https://github.com/deedy5/ddgs) metasearch library. No API key is needed.
 
 ```
-$ python main.py study IBM "artificial intelligence"
+$ python main.py page-research IBM "artificial intelligence"
 
-# artificial intelligence study material from IBM (ibm.com)
+# artificial intelligence page research from IBM (ibm.com)
 
 - What is artificial intelligence (AI)? - IBM
   https://www.ibm.com/think/topics/artificial-intelligence
@@ -22,8 +22,8 @@ Requires Python 3.10+ (developed on 3.14) and Windows, macOS or Linux.
 
 ```powershell
 python -m venv .venv
-.venv\Scripts\python -m pip install -r requirements.txt        # runtime only
-.venv\Scripts\python -m pip install -r requirements-dev.txt    # + debugpy for debugging
+.venv\Scripts\python -m pip install -r requirements.txt        # runtime only (CLI + API)
+.venv\Scripts\python -m pip install -r requirements-dev.txt    # + debugpy, httpx (debugging, API tests)
 ```
 
 On macOS/Linux use `.venv/bin/python` instead of `.venv\Scripts\python`.
@@ -31,17 +31,17 @@ On macOS/Linux use `.venv/bin/python` instead of `.venv\Scripts\python`.
 ## Usage
 
 ```powershell
-.venv\Scripts\python main.py study <company> <topic> [--limit N] [--domain example.com] [--json] [--no-fallback] [--log-level DEBUG]
+.venv\Scripts\python main.py page-research <company> <topic> [--limit N] [--domain example.com] [--json] [--no-fallback] [--log-level DEBUG]
 ```
 
 | Argument | Meaning |
 |---|---|
 | `company` | Company name, e.g. `IBM`, `Google`, `Cisco`. Used to detect the official website. |
-| `topic` | What to study, e.g. `"machine learning"`. |
+| `topic` | What to research, e.g. `"machine learning"`. |
 | `--limit N` | How many links to print (default 10). |
 | `--domain` | Skip auto-detection and search this site, e.g. `--domain cisco.com`. |
 | `--json` | Print JSON (`company`, `domain`, `topic`, `official[]`, `trusted[]`) instead of text. |
-| `--no-fallback` | Only search the company site; never use the trusted study sites. |
+| `--no-fallback` | Only search the company site; never use the trusted research sites. |
 | `--log-level` | `DEBUG`, `INFO` (default), `WARNING` or `ERROR`. Also settable with `SEARCH_LOG_LEVEL`. |
 
 Any other arguments run a plain web search and print the raw ddgs results as JSON:
@@ -51,16 +51,39 @@ Any other arguments run a plain web search and print the raw ddgs results as JSO
 ```
 
 Links come from the company's own domain first. When fewer than `fallback_min` (default 3)
-official links survive filtering, the tool also searches the **trusted study sites** listed in
-[config/study_domains.json](config/study_domains.json) (GeeksforGeeks, Programiz, W3Schools, freeCodeCamp,
+official links survive filtering, the tool also searches the **trusted research sites** listed in
+[config/research_domains.json](config/research_domains.json) (GeeksforGeeks, Programiz, W3Schools, freeCodeCamp,
 cp-algorithms, Tutorialspoint, MDN, Wikipedia) and prints them under a separate
-`## From trusted study sites` heading, tagged with the site. Edit that file to add or remove
+`## From trusted research sites` heading, tagged with the site. Edit that file to add or remove
 sites or change the threshold; list order is the tie-break priority. It does **not** return
 interview questions.
 
+## HTTP API
+
+```powershell
+.venv\Scripts\python -m uvicorn src.app:app --port 8000
+```
+
+Interactive docs are at `http://127.0.0.1:8000/docs`.
+
+| Method | Path | Purpose |
+|---|---|---|
+| `POST` | `/api/page-research` | Find page research. JSON body: `company` and `topic` (required), `domain`, `limit` (1-50, default 10), `fallback` (default `true`). |
+| `GET` | `/api/health` | Liveness check. |
+
+```powershell
+curl -X POST http://127.0.0.1:8000/api/page-research -H "Content-Type: application/json" -d '{"company": "IBM", "topic": "artificial intelligence", "limit": 5}'
+```
+
+The response matches `PageResearchResponse` (`company`, `domain`, `topic`, `official[]`, `trusted[]`; each link has `title`, `url`, `site`, `hits`).
+Missing or invalid parameters return `422`. A company whose website can't be detected returns `404` with `{"detail": "..."}`.
+
+The code is layered: the **controller** handles HTTP, the **service** holds the logic, and
+**DTOs** define the request and response shapes. The CLI (`main.py`) calls the same service.
+
 ## How it works
 
-`study_materials()` in [src/pipeline.py](src/pipeline.py) runs these steps:
+`page_research()` in [src/services/page_research_service.py](src/services/page_research_service.py) runs these steps:
 
 1. **Find the official domain** (`find_company_domain`). It searches `"<company> official
    website"` for 5 results and keeps results whose hostname contains the company name. It
@@ -83,23 +106,23 @@ interview questions.
    home page cannot gain rank by appearing in several queries. If nothing passes, the tool
    prints `No pages about '<topic>' found on <domain>.` instead of unrelated links.
 5. **Rank.** Pages are ordered by how many of the six queries returned them. A page found by
-   several phrasings is probably a real study page. Ties are broken by learning keywords
+   several phrasings is probably a real learning page. Ties are broken by learning keywords
    (`learn`, `tutorial`, `course`, `training`, `guide`, ...) in the URL or title.
 6. **Fallback.** If fewer than `fallback_min` official links are left, run one
-   `site:<trusted site> {topic}` query per site in `study_domains.json`, in parallel (about
+   `site:<trusted site> {topic}` query per site in `research_domains.json`, in parallel (about
    2-3s more). Results pass the same noise and relevance filters, skip URLs already listed,
    and fill the remaining `--limit` slots.
 
 Nothing in the code is specific to one company. To improve results, edit
 `LEARNING_INTENTS`, `LEARNING_WORDS` or `NOISE_WORDS` in
-[src/relevance.py](src/relevance.py).
+[src/services/relevance_service.py](src/services/relevance_service.py).
 
 ## Speed
 
 A full run takes about **2-4 seconds**. The same pipeline took about 30 seconds before the
 changes below.
 
-- **Search backend (`BACKEND = "yahoo,bing"` in `src/search_client.py`).** ddgs defaults to `backend="auto"`, which
+- **Search backend (`BACKEND = "yahoo,bing"` in `src/services/search_service.py`).** ddgs defaults to `backend="auto"`, which
   queries many engines and waits on the slow or failing ones. Measured on one query:
   `auto` about 11s, `yahoo` about 1.8s, `bing` about 9s, `google` about 11s. Brave, Mojeek,
   DuckDuckGo and Startpage failed from this machine. For a full run, `auto` took about
@@ -108,7 +131,7 @@ changes below.
 - **Parallel queries.** The six queries run in a thread pool, so total time is the slowest
   query rather than the sum.
 - **Domain cache.** Only the first lookup for a company costs the extra search.
-- **Retries.** The study queries use `tries=2`. ddgs intermittently returns "No results
+- **Retries.** The research queries use `tries=2`. ddgs intermittently returns "No results
   found", so a query can fail on a given run. One retry kept every test run at 10 links, at
   about 2-4s. With `tries=1` a run occasionally dropped to 7 links.
 - **Initials alias.** A topic's initials count as a match (`AI` for `artificial
@@ -132,8 +155,9 @@ changes below.
 The `.vscode/` folder is set up for debugging:
 
 - `settings.json` points VS Code at `.venv\Scripts\python.exe`.
-- `launch.json` has one config, **"Study: prompt for company + topic"**. It asks for a
-  company and topic, then runs `main.py study`. It passes `-Xfrozen_modules=off` so
+- `launch.json` has two configs. **"Page research: prompt for company + topic"** asks for a
+  company and topic, then runs `main.py page-research`. **"API: uvicorn (reload)"** starts the HTTP
+  server on port 8000. Both pass `-Xfrozen_modules=off` so
   breakpoints are reliable on Python 3.11+.
 - `extensions.json` recommends the Python and debugpy extensions.
 
@@ -143,21 +167,28 @@ and enter a company and topic. The bottom-right interpreter should show `.venv`.
 ## Files
 
 ```
-main.py              the command line (argument parsing and printing)
-src/                 the package
-  pipeline.py        the pipeline: parallel queries, filtering, ranking, fallback
-  relevance.py       word lists, topic patterns and the relevance check (no network)
-  domains.py         URL helpers, company-domain detection and its cache
-  search_client.py   ddgs wrapper: `search`, `search_retry`, `BACKEND`
-  logging_utils.py   coloured stderr logger (`--log-level` / `SEARCH_LOG_LEVEL`, `NO_COLOR=1`)
-config/
-  study_domains.json trusted study sites for the fallback, and `fallback_min`
-data/
-  domain_cache.json  auto-created company -> domain cache (git-ignored)
-tests/               unit tests: `python -m unittest discover -s tests -t .`
-.vscode/             interpreter setting, debug config, extension recommendations
-requirements.txt     runtime dependency (ddgs)
-requirements-dev.txt runtime plus debugpy
+main.py                      command line (argument parsing and printing)
+src/
+  app.py                     FastAPI app: `uvicorn src.app:app`
+  config.py                  file paths (cache, trusted-sites config)
+  exceptions.py              domain errors (`DomainNotFoundError`)
+  controller/
+    page_research_controller.py      HTTP endpoints: validate, call the service, map errors to status codes
+  dto/
+    page_research_dto.py             request / response models (pydantic)
+  services/
+    page_research_service.py         the pipeline: parallel queries, filtering, ranking, fallback
+    relevance_service.py     word lists, topic patterns and the relevance check (no network)
+    domain_service.py        URL helpers, company-domain detection and its cache
+    search_service.py        ddgs wrapper: `search`, `search_retry`, `BACKEND`
+  utils/
+    logging_utils.py         coloured stderr logger (`--log-level` / `SEARCH_LOG_LEVEL`, `NO_COLOR=1`)
+config/research_domains.json    trusted research sites for the fallback, and `fallback_min`
+data/domain_cache.json       auto-created company -> domain cache (git-ignored)
+tests/                       unit tests (filters, URL helpers, API)
+.vscode/                     interpreter setting, debug configs, extension recommendations
+requirements.txt             runtime: ddgs, fastapi, uvicorn
+requirements-dev.txt         runtime plus debugpy and httpx (for API tests)
 ```
 
 Run the tests with:
@@ -170,7 +201,7 @@ Run the tests with:
 
 How the tool decides which search results to keep. Every result goes through three
 checks before it is counted or ranked. The code is in `collect()` in
-[src/pipeline.py](src/pipeline.py).
+[src/services/page_research_service.py](src/services/page_research_service.py).
 
 | # | Check | Drops |
 |---|---|---|
@@ -221,7 +252,7 @@ The filter runs after the domain and noise-word checks and **before** a result i
 ranked. An off-topic page therefore cannot gain rank by appearing in several of the six
 queries.
 
-For **trusted study sites** the snippet is ignored and only the title and URL are checked.
+For **trusted research sites** the snippet is ignored and only the title and URL are checked.
 Tutorial sites mention neighbouring topics in passing ("unlike arrays, trees offer multiple
 ways to traverse"), which would let a tree-traversal page pass for array traversal.
 
@@ -260,7 +291,7 @@ Topic: `Asymptotic complexity analysis`
 
 ## Tuning
 
-| To change | Edit in `src/relevance.py` |
+| To change | Edit in `src/services/relevance_service.py` |
 |---|---|
 | Ignored grammar words | `STOPWORDS` |
 | Ignored presentation words ("techniques", "basics"...) | `FILLER_WORDS` |

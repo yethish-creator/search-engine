@@ -1,6 +1,6 @@
 """Coloured logging, shared by the search tools.
 
-    from src.logging_utils import log, setup_logging, rgb, heat
+    from src.utils.logging_utils import log, setup_logging, rgb, heat
 
     setup_logging()          # level: $SEARCH_LOG_LEVEL, else INFO
     log.info("hello")

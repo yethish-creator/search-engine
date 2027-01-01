@@ -1,1 +1,1 @@
-"""Find official study material for a topic on any company's website."""
+"""Find official pages for a topic on any company's website."""

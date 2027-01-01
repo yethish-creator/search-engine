@@ -6,7 +6,7 @@ import time
 
 from ddgs import DDGS
 
-from .logging_utils import heat, log, rgb
+from src.utils.logging_utils import heat, log, rgb
 
 # "auto" waits on slow/failing engines (~30s per run); these two answer in ~1-2s.
 BACKEND = "yahoo,bing"
