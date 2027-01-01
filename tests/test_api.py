@@ -121,3 +121,72 @@ class BatchServiceTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SearchByTest(unittest.TestCase):
+    """search_by selects which domain list is searched."""
+
+    def setUp(self):
+        self.client = TestClient(app)
+
+    def test_default_is_company_domain_and_needs_company(self):
+        r = self.client.post("/api/page-research", json={"topic": "arrays"})
+        self.assertEqual(r.status_code, 422)
+
+    def _post(self, body):
+        from src.dto import PageResearchResponse
+        def echo(req):
+            return PageResearchResponse(company=req.company, domain=None, topic=req.topic,
+                                        search_by=req.search_by, official=[], trusted=[])
+        with patch(PATCH, side_effect=echo):
+            return self.client.post("/api/page-research", json=body)
+
+    def test_study_domain_needs_no_company(self):
+        r = self._post({"topic": "arrays", "search_by": "study_domain"})
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.json()["search_by"], "study_domain")
+
+    def test_accepts_spaced_label(self):
+        r = self._post({"topic": "arrays", "search_by": "Social Domain"})
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.json()["search_by"], "social_domain")
+
+    def test_unknown_value_422(self):
+        r = self.client.post("/api/page-research", json={"topic": "a", "search_by": "nope"})
+        self.assertEqual(r.status_code, 422)
+
+    def test_study_domain_uses_only_study_sites(self):
+        from src.services import page_research_service as svc
+        from src.dto import PageResearchRequest
+        fake = [{"title": "Arrays", "url": "https://www.geeksforgeeks.org/arrays", "site": "geeksforgeeks.org", "hits": 2}]
+        with patch.object(svc, "trusted_materials", return_value=fake) as t, \
+                patch.object(svc, "cached_domain") as cd:
+            res = svc.page_research(PageResearchRequest(topic="arrays", search_by="study_domain"))
+        cd.assert_not_called()
+        t.assert_called_once()
+        self.assertEqual([l.site for l in res.trusted], ["geeksforgeeks.org"])
+        self.assertEqual(res.official, [])
+
+    def test_social_domain_scopes_company_queries(self):
+        from src.services import page_research_service as svc
+        from src.dto import PageResearchRequest
+        seen = []
+        def fake_parallel(queries):
+            seen.extend(queries)
+            return [[] for _ in queries]
+        with patch.object(svc, "run_parallel", side_effect=fake_parallel):
+            res = svc.page_research(PageResearchRequest(company="IBM", topic="arrays",
+                                                        search_by="social_domain"))
+        self.assertIn("site:glassdoor.com IBM arrays", seen)
+        self.assertIn("site:reddit.com arrays", seen)
+        self.assertEqual(res.social, [])
+
+    def test_batch_social_tags_source(self):
+        from src.services import page_research_service as svc
+        from src.dto import BatchPageResearchRequest
+        fake = [{"title": "IBM arrays thread", "url": "https://www.reddit.com/r/x/1", "site": "reddit.com", "hits": 1}]
+        with patch.object(svc, "social_materials", return_value=fake):
+            res = svc.page_research_batch(BatchPageResearchRequest(
+                company="IBM", topics=["arrays"], search_by="social_domain"))
+        self.assertEqual(res.results["arrays"][0].source, "social")
+        self.assertIsNone(res.domain)

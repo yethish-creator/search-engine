@@ -1,0 +1,17 @@
+{
+  "_comment": "Discussion and experience sites, searched when search_by is 'social_domain'. Order is priority: earlier sites rank higher on ties. 'company_scoped' sites are about specific employers (interviews, reviews), so the company name is added to their query.",
+  "domains": [
+    "reddit.com",
+    "glassdoor.com",
+    "teamblind.com",
+    "news.ycombinator.com",
+    "stackoverflow.com",
+    "quora.com",
+    "leetcode.com",
+    "dev.to"
+  ],
+  "company_scoped": [
+    "glassdoor.com",
+    "teamblind.com"
+  ]
+}

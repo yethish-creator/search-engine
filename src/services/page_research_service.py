@@ -4,10 +4,10 @@ import json
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 
-from src.config import RESEARCH_DOMAINS_FILE
+from src.config import RESEARCH_DOMAINS_FILE, SOCIAL_DOMAINS_FILE
 from src.dto.page_research_dto import (BatchLink, BatchPageResearchRequest,
                                        BatchPageResearchResponse, PageResearchLink,
-                                       PageResearchRequest, PageResearchResponse)
+                                       PageResearchRequest, PageResearchResponse, SearchBy)
 from src.exceptions import DomainNotFoundError
 from src.services.domain_service import belongs_to, cached_domain, clean_url
 from src.services.relevance_service import (NOISE_WORDS, build_queries, in_headline,
@@ -25,6 +25,16 @@ def load_research_domains() -> tuple[list[str], int]:
     return [d.lower() for d in cfg.get("domains", [])], int(cfg.get("fallback_min", 3))
 
 
+def load_social_domains() -> tuple[list[str], set[str]]:
+    """Discussion sites, and the subset that is about specific employers (company name is
+    added to their queries)."""
+    if not SOCIAL_DOMAINS_FILE.exists():
+        return [], set()
+    cfg = json.loads(SOCIAL_DOMAINS_FILE.read_text(encoding="utf-8"))
+    return ([d.lower() for d in cfg.get("domains", [])],
+            {d.lower() for d in cfg.get("company_scoped", [])})
+
+
 def run_parallel(queries: list[str]) -> list[list[dict]]:
     """Queries are independent network calls: run them all at once."""
     with ThreadPoolExecutor(max_workers=len(queries)) as pool:
@@ -32,10 +42,12 @@ def run_parallel(queries: list[str]) -> list[list[dict]]:
 
 
 def collect(batches: list[list[dict]], domains: list[str], topic: str, label: str,
-            use_snippet: bool = True) -> list[dict]:
+            use_snippet: bool = True, need_headline: bool = True) -> list[dict]:
     """Filter (domain, noise, relevance), dedupe and rank results. `domains` is in
     priority order: on equal hits/score, a page from an earlier domain ranks first.
-    `use_snippet=False` judges relevance on title + URL only (see trusted_materials)."""
+    `use_snippet=False` judges relevance on title + URL only (see trusted_materials).
+    `need_headline=False` also accepts topic words found only in the snippet: discussion
+    titles ("IBM interview experience") often don't repeat the topic."""
     terms, alias = topic_terms(topic), topic_alias(topic)
     hits: dict[str, dict] = {}
     dropped = Counter()
@@ -53,7 +65,7 @@ def collect(batches: list[list[dict]], domains: list[str], topic: str, label: st
                 continue
             # Drop pages that aren't about the topic (home pages, culture pages, ...)
             snippet = r.get("body", "") if use_snippet else ""
-            if not (in_headline(terms, r["title"], url, alias)
+            if not ((not need_headline or in_headline(terms, r["title"], url, alias))
                     and is_relevant(terms, r["title"], url, snippet, alias=alias)):
                 dropped["not relevant"] += 1
                 log.debug("drop (not relevant): %s", url)
@@ -81,10 +93,40 @@ def trusted_materials(topic: str, domains: list[str]) -> list[dict]:
     return collect(run_parallel(queries), domains, topic, "trusted", use_snippet=False)
 
 
+def social_materials(topic: str, company: str | None, domains: list[str],
+                     company_scoped: set[str]) -> list[dict]:
+    """Discussion sites (Reddit, Glassdoor, ...). Employer-specific sites get the company name
+    in the query; the rest are searched on the topic alone."""
+    queries = [f"site:{d} {company} {topic}" if company and d in company_scoped
+               else f"site:{d} {topic}" for d in domains]
+    log.info("searching %d social sites", len(queries))
+    return collect(run_parallel(queries), domains, topic, "social", need_headline=False)
+
+
+def _links(items: list[dict]) -> list[PageResearchLink]:
+    return [PageResearchLink(**it) for it in items]
+
+
 def page_research(req: PageResearchRequest) -> PageResearchResponse:
-    """Find research links for `req.topic` on the company's site, then on trusted sites."""
+    """Find research links for `req.topic`, in the place `req.search_by` selects."""
     # Collapse stray whitespace/newlines (e.g. from a pasted multi-line argument).
-    company, topic = " ".join(req.company.split()), " ".join(req.topic.split())
+    company = " ".join(req.company.split()) if req.company else None
+    topic = " ".join(req.topic.split())
+    mode = req.search_by
+
+    if mode is SearchBy.STUDY_DOMAIN:
+        study_domains, _ = load_research_domains()
+        found = trusted_materials(topic, study_domains)[:req.limit] if study_domains else []
+        return PageResearchResponse(company=company, domain=None, topic=topic, search_by=mode,
+                                    official=[], trusted=_links(found))
+
+    if mode is SearchBy.SOCIAL_DOMAIN:
+        social_domains, company_scoped = load_social_domains()
+        found = (social_materials(topic, company, social_domains, company_scoped)[:req.limit]
+                 if social_domains else [])
+        return PageResearchResponse(company=company, domain=None, topic=topic, search_by=mode,
+                                    official=[], trusted=[], social=_links(found))
+
     domain = req.domain or cached_domain(company)
     if not domain:
         raise DomainNotFoundError(company)
@@ -103,11 +145,8 @@ def page_research(req: PageResearchRequest) -> PageResearchResponse:
         trusted = [it for it in trusted_materials(topic, trusted_domains)
                    if it["url"] not in seen][:req.limit - len(official)]
 
-    return PageResearchResponse(
-        company=company, domain=domain, topic=topic,
-        official=[PageResearchLink(**it) for it in official],
-        trusted=[PageResearchLink(**it) for it in trusted],
-    )
+    return PageResearchResponse(company=company, domain=domain, topic=topic, search_by=mode,
+                                official=_links(official), trusted=_links(trusted))
 
 
 # One thread per topic. Each topic runs ~6 queries at once, so a full 10-topic batch is about
@@ -118,11 +157,13 @@ BATCH_WORKERS = 10
 
 def page_research_batch(req: BatchPageResearchRequest) -> BatchPageResearchResponse:
     """Run `page_research` for every topic and return {topic: [links]}."""
-    company = " ".join(req.company.split())
+    company = " ".join(req.company.split()) if req.company else None
     # Resolve the domain once, before the threads start (the cache file isn't thread-safe).
-    domain = req.domain or cached_domain(company)
-    if not domain:
-        raise DomainNotFoundError(company)
+    domain = None
+    if req.search_by is SearchBy.COMPANY_DOMAIN:
+        domain = req.domain or cached_domain(company)
+        if not domain:
+            raise DomainNotFoundError(company)
 
     # Clean whitespace and drop duplicates (case-insensitive), keeping the first spelling.
     topics: dict[str, str] = {}
@@ -131,11 +172,13 @@ def page_research_batch(req: BatchPageResearchRequest) -> BatchPageResearchRespo
         if cleaned:
             topics.setdefault(cleaned.lower(), cleaned)
     ordered = list(topics.values())
-    log.info("batch: %d topics on %s", len(ordered), rgb(domain, (80, 220, 100)))
+    log.info("batch: %d topics, search_by=%s%s", len(ordered), req.search_by.value,
+             f" on {rgb(domain, (80, 220, 100))}" if domain else "")
 
     def one(topic: str) -> PageResearchResponse:
         return page_research(PageResearchRequest(company=company, topic=topic, domain=domain,
-                                                 limit=req.limit, fallback=req.fallback))
+                                                 limit=req.limit, fallback=req.fallback,
+                                                 search_by=req.search_by))
 
     with ThreadPoolExecutor(max_workers=min(BATCH_WORKERS, len(ordered))) as pool:
         responses = list(pool.map(one, ordered))
@@ -143,6 +186,8 @@ def page_research_batch(req: BatchPageResearchRequest) -> BatchPageResearchRespo
     results = {
         r.topic: [BatchLink(**l.model_dump(), source="official") for l in r.official]
                  + [BatchLink(**l.model_dump(), source="trusted") for l in r.trusted]
+                 + [BatchLink(**l.model_dump(), source="social") for l in r.social]
         for r in responses
     }
-    return BatchPageResearchResponse(company=company, domain=domain, results=results)
+    return BatchPageResearchResponse(company=company, domain=domain, search_by=req.search_by,
+                                     results=results)

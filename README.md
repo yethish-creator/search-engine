@@ -58,6 +58,26 @@ cp-algorithms, Tutorialspoint, MDN, Wikipedia) and prints them under a separate
 sites or change the threshold; list order is the tie-break priority. It does **not** return
 interview questions.
 
+### Choosing where to search (`search_by`)
+
+Some topics are better served by the company's site, others by study sites or by community
+discussion. `search_by` picks the source (CLI: `--search-by`):
+
+| `search_by` | Searches | `company` |
+|---|---|---|
+| `company_domain` (default) | The company's site, then the study sites if fewer than `fallback_min` links survive | required |
+| `study_domain` | Only the sites in [config/research_domains.json](config/research_domains.json) | not needed |
+| `social_domain` | Only the discussion sites in [config/social_domains.json](config/social_domains.json) (Reddit, Glassdoor, Blind, Hacker News, Stack Overflow, Quora, LeetCode, dev.to) | optional; added to the query for the sites listed under `company_scoped` (Glassdoor, Blind) |
+
+Labels like `"study domain"` or `"Social-Domain"` are accepted too. Social results are judged on
+title, URL and snippet (discussion titles often don't repeat the topic) and are returned in a
+`social` list. Edit `social_domains.json` to change the sites; order is the tie-break priority.
+Pages on social sites are user-written, so they're less reliable than official pages.
+
+```powershell
+.venv\Scripts\python main.py page-research IBM "interview experience" --search-by social_domain
+```
+
 ## HTTP API
 
 ```powershell
@@ -68,8 +88,8 @@ Interactive docs are at `http://127.0.0.1:8000/docs`.
 
 | Method | Path | Purpose |
 |---|---|---|
-| `POST` | `/api/page-research` | Find page research. JSON body: `company` and `topic` (required), `domain`, `limit` (1-50, default 10), `fallback` (default `true`). |
-| `POST` | `/api/page-research/batch` | Several topics at once. JSON body: `company`, `topics` (1-10), optional `domain`, `limit` (per topic), `fallback`. Returns `results` as `{topic: [links]}`. |
+| `POST` | `/api/page-research` | Find page research. JSON body: `topic` (required), `company` (required unless `search_by` is not `company_domain`), `search_by` (`company_domain` default / `study_domain` / `social_domain`), `domain`, `limit` (1-50, default 10), `fallback` (default `true`). |
+| `POST` | `/api/page-research/batch` | Several topics at once. JSON body: `topics` (1-10), `company`, `search_by`, optional `domain`, `limit` (per topic), `fallback`. Returns `results` as `{topic: [links]}`; each link's `source` is `official`, `trusted` or `social`. |
 | `GET` | `/api/health` | Liveness check. |
 
 ```powershell
@@ -209,6 +229,7 @@ src/
   utils/
     logging_utils.py         coloured stderr logger (`--log-level` / `SEARCH_LOG_LEVEL`, `NO_COLOR=1`)
 config/research_domains.json    trusted research sites for the fallback, and `fallback_min`
+config/social_domains.json      discussion sites for `search_by: social_domain`
 data/domain_cache.json       auto-created company -> domain cache (git-ignored)
 tests/                       unit tests (filters, URL helpers, API)
 .vscode/                     interpreter setting, debug configs, extension recommendations
